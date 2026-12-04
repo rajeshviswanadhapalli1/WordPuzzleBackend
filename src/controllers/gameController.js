@@ -88,13 +88,25 @@ async function validateWord(req, res) {
       level = await Level.create(generateLevel(levelNumber));
     }
 
-    const valid = level.words.includes(word);
+    const answers =
+      level.answers?.length > 0
+        ? level.answers
+        : level.primaryWords || [];
+    const isAnswer = answers.includes(word);
+    const valid = isAnswer || level.words.includes(word);
     return res.json({
       success: true,
       valid,
+      isAnswer,
+      isBonus: valid && !isAnswer,
       word,
-      points: valid ? word.length * 50 : 0,
+      points: isAnswer
+        ? word.length * 50
+        : valid
+          ? word.length * 25
+          : 0,
     });
+
   } catch (error) {
     return res.status(500).json({success: false, message: error.message});
   }

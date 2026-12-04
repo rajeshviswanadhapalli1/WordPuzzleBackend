@@ -66,18 +66,35 @@ async function getLevel(req, res) {
       level = (await Level.create(generated)).toObject();
     }
 
+    const answers =
+      level.answers?.length > 0
+        ? level.answers
+        : level.primaryWords || [];
+
+    const placements = (level.placements || []).map(p => ({
+      word: p.word,
+      direction: p.direction,
+      cells: (p.cells || []).map(cell => ({
+        r: cell.r,
+        c: cell.c,
+      })),
+    }));
+
     return res.json({
       success: true,
       level: {
         level: level.levelNumber,
         letters: level.letters,
         words: level.words,
-        primaryWords: level.primaryWords,
+        primaryWords: answers,
+        answers,
+        placements,
         grid: level.grid,
         difficulty: level.difficulty,
         coinReward: level.coinReward,
       },
     });
+
   } catch (error) {
     return res.status(500).json({success: false, message: error.message});
   }
