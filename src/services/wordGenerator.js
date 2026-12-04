@@ -41,99 +41,63 @@ function findWordsFromLetters(letters, minLen = 3, maxLen = 6) {
   }).sort((a, b) => b.length - a.length || a.localeCompare(b));
 }
 
-function pickSeedLetters(levelNumber) {
+function pickSeedLetters(levelNumber, difficulty) {
   const seeds = [
-    'PLAY',
-    'WORD',
-    'GAME',
-    'STAR',
-    'FIRE',
-    'COLD',
-    'RAIN',
-    'TREE',
-    'FISH',
-    'BIRD',
-    'MOON',
-    'LAND',
-    'SHIP',
-    'GOLD',
-    'WIND',
-    'LAKE',
-    'ROSE',
-    'CAKE',
-    'JUMP',
-    'HOPE',
-    'DREAM',
-    'LIGHT',
-    'HEART',
-    'WORLD',
-    'MUSIC',
-    'PLANT',
-    'OCEAN',
-    'SMILE',
-    'PEACE',
-    'STONE',
-    'CLOUD',
-    'BRAVE',
-    'MAGIC',
-    'POWER',
-    'HAPPY',
-    'GREEN',
-    'FRESH',
-    'SMART',
-    'QUICK',
-    'BRIGHT',
-    'GARDEN',
-    'PLANET',
-    'FRIEND',
-    'SUMMER',
-    'WINTER',
-    'ORANGE',
-    'PURPLE',
-    'SILVER',
-    'GOLDEN',
-    'FOREST',
+    'PLAY', 'WORD', 'GAME', 'STAR', 'FIRE', 'COLD', 'RAIN', 'TREE',
+    'FISH', 'BIRD', 'MOON', 'LAND', 'SHIP', 'GOLD', 'WIND', 'LAKE',
+    'ROSE', 'CAKE', 'JUMP', 'HOPE', 'DREAM', 'LIGHT', 'HEART', 'WORLD',
+    'MUSIC', 'PLANT', 'OCEAN', 'SMILE', 'PEACE', 'STONE', 'CLOUD', 'BRAVE',
+    'MAGIC', 'POWER', 'HAPPY', 'GREEN', 'FRESH', 'SMART', 'QUICK', 'BRIGHT',
+    'GARDEN', 'PLANET', 'FRIEND', 'SUMMER', 'WINTER', 'ORANGE', 'PURPLE',
+    'SILVER', 'GOLDEN', 'FOREST',
   ];
 
   const seed = seeds[(levelNumber - 1) % seeds.length];
-  // Prefer unique letters for the wheel (WOW style)
   const letters = [...new Set(seed.split(''))];
 
+  const maxLetters =
+    difficulty === 'hard' ? 7 : difficulty === 'medium' ? 6 : 5;
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
-  const extrasNeeded = Math.min(1 + Math.floor((levelNumber - 1) / 12), 3);
-  let extras = 0;
-  let offset = levelNumber * 3;
+  let offset = levelNumber * 5;
+  let guard = 0;
 
-  while (extras < extrasNeeded && letters.length < 7) {
+  while (letters.length < maxLetters && guard < 80) {
     const ch = alphabet[offset % alphabet.length];
     if (!letters.includes(ch)) {
-      // Only add if it creates at least one more valid word
       const trial = [...letters, ch];
       const before = findWordsFromLetters(letters, 3, 6).length;
       const after = findWordsFromLetters(trial, 3, 6).length;
-      if (after > before) {
+      if (after >= before + 1) {
         letters.push(ch);
-        extras += 1;
       }
     }
-    offset += 5;
+    offset += 3;
+    guard += 1;
   }
 
   return {seed, letters};
 }
 
+/** Levels 5, 10, 15, 20... are hard */
 function difficultyForLevel(levelNumber) {
-  if (levelNumber <= 15) {
-    return 'easy';
+  if (levelNumber % 5 === 0) {
+    return 'hard';
   }
-  if (levelNumber <= 40) {
+  if (levelNumber % 5 === 3 || levelNumber % 5 === 4) {
     return 'medium';
   }
-  return 'hard';
+  return 'easy';
 }
 
-function coinRewardForLevel(levelNumber) {
-  return 40 + Math.min(levelNumber * 2, 80);
+function coinRewardForLevel(levelNumber, difficulty) {
+  const base = 40 + Math.min(levelNumber * 2, 80);
+  if (difficulty === 'hard') {
+    return base + 30;
+  }
+  if (difficulty === 'medium') {
+    return base + 10;
+  }
+  return base;
 }
 
 function key(r, c) {
@@ -141,10 +105,11 @@ function key(r, c) {
 }
 
 /**
- * WOW-style crossword placer.
- * Places words so they intersect on shared letters with clean alignment.
+ * Strict WOW crossword builder.
+ * Every across/down slot is a real intersecting word.
+ * No orphan cells; row+column letters must form valid answers.
  */
-function buildCrossword(candidateWords) {
+function buildCrossword(candidateWords, maxAnswers = 4) {
   const unique = [...new Set(candidateWords.map(w => w.toUpperCase()))].sort(
     (a, b) => b.length - a.length || a.localeCompare(b),
   );
@@ -153,14 +118,10 @@ function buildCrossword(candidateWords) {
     return {grid: [], answers: [], placements: []};
   }
 
-  /** @type {Map<string, string>} */
   const board = new Map();
-  /** @type {Array<{word:string, cells:Array<{r:number,c:number}>, direction:'across'|'down'}>} */
   const placements = [];
 
-  function get(r, c) {
-    return board.get(key(r, c));
-  }
+  const get = (r, c) => board.get(key(r, c));
 
   function canPlace(word, r, c, direction) {
     const cells = [];
@@ -174,26 +135,23 @@ function buildCrossword(candidateWords) {
       if (existing && existing !== word[i]) {
         return null;
       }
-      if (existing && existing === word[i]) {
+      if (existing) {
         crosses += 1;
-      }
-
-      // Avoid parallel adjacency conflicts (simple WOW-like spacing)
-      if (!existing) {
+      } else {
+        // New cell: block unintended perpendicular adjacency
         if (direction === 'across') {
           if (get(rr - 1, cc) || get(rr + 1, cc)) {
-            // Allow only if this is intentional cross — already handled by existing
-            // Block stacking above/below empty target cells of another across word
-            // Soft rule: if neighbor exists and isn't part of this word, reject
-            // (skip for first word / intersections)
+            return null;
           }
+        } else if (get(rr, cc - 1) || get(rr, cc + 1)) {
+          return null;
         }
       }
 
       cells.push({r: rr, c: cc, letter: word[i]});
     }
 
-    // Check cells before/after word are empty (word boundary)
+    // Open ends must be empty (word boundary)
     if (direction === 'across') {
       if (get(r, c - 1) || get(r, c + word.length)) {
         return null;
@@ -202,8 +160,12 @@ function buildCrossword(candidateWords) {
       return null;
     }
 
-    // First word can place freely; later words must cross at least once
     if (placements.length > 0 && crosses === 0) {
+      return null;
+    }
+
+    // Prefer real intersections for later words
+    if (placements.length > 0 && crosses < 1) {
       return null;
     }
 
@@ -211,6 +173,9 @@ function buildCrossword(candidateWords) {
   }
 
   function place(word, r, c, direction) {
+    if (placements.some(p => p.word === word)) {
+      return false;
+    }
     const cells = canPlace(word, r, c, direction);
     if (!cells) {
       return false;
@@ -226,28 +191,22 @@ function buildCrossword(candidateWords) {
     return true;
   }
 
-  // Place longest word across at origin
+  // Anchor longest word across
   place(unique[0], 0, 0, 'across');
 
-  for (let i = 1; i < unique.length; i += 1) {
+  for (let i = 1; i < unique.length && placements.length < maxAnswers; i += 1) {
     const word = unique[i];
     let placed = false;
+    const dirs = placements.length % 2 === 1 ? ['down', 'across'] : ['across', 'down'];
 
-    // Prefer alternating orientation
-    const preferDown = placements.length % 2 === 1;
-
-    const tryDirections = preferDown
-      ? ['down', 'across']
-      : ['across', 'down'];
-
-    outer: for (const direction of tryDirections) {
+    outer: for (const direction of dirs) {
       for (let wi = 0; wi < word.length; wi += 1) {
         for (const [k, letter] of board.entries()) {
           if (letter !== word[wi]) {
             continue;
           }
           const [br, bc] = k.split(',').map(Number);
-          const startR = direction === 'across' ? br : br - wi;
+          const startR = direction === 'down' ? br - wi : br;
           const startC = direction === 'across' ? bc - wi : bc;
           if (place(word, startR, startC, direction)) {
             placed = true;
@@ -256,14 +215,24 @@ function buildCrossword(candidateWords) {
         }
       }
     }
-
-    // If not placed, skip — bonus-only word
     if (!placed) {
       continue;
     }
   }
 
-  // Compact to dense grid
+  if (placements.length < 2) {
+    return {grid: [], answers: [], placements: []};
+  }
+
+  // Verify every placement still spells correctly
+  for (const p of placements) {
+    const spelled = p.cells.map(cell => get(cell.r, cell.c)).join('');
+    if (spelled !== p.word) {
+      return {grid: [], answers: [], placements: []};
+    }
+  }
+
+  // Compact
   let minR = Infinity;
   let maxR = -Infinity;
   let minC = Infinity;
@@ -274,10 +243,6 @@ function buildCrossword(candidateWords) {
     maxR = Math.max(maxR, r);
     minC = Math.min(minC, c);
     maxC = Math.max(maxC, c);
-  }
-
-  if (!Number.isFinite(minR)) {
-    return {grid: [], answers: [], placements: []};
   }
 
   const rows = maxR - minR + 1;
@@ -298,6 +263,14 @@ function buildCrossword(candidateWords) {
     })),
   }));
 
+  // Final sanity: each answer reads from grid
+  for (const p of normalizedPlacements) {
+    const spelled = p.cells.map(({r, c}) => grid[r][c]).join('');
+    if (spelled !== p.word) {
+      return {grid: [], answers: [], placements: []};
+    }
+  }
+
   return {
     grid,
     answers: normalizedPlacements.map(p => p.word),
@@ -308,21 +281,19 @@ function buildCrossword(candidateWords) {
 function generateLevel(levelNumber) {
   const difficulty = difficultyForLevel(levelNumber);
   const minWords = difficulty === 'easy' ? 4 : difficulty === 'medium' ? 6 : 8;
-  const maxWordLen = difficulty === 'easy' ? 5 : 6;
+  const maxWordLen = difficulty === 'hard' ? 6 : difficulty === 'medium' ? 5 : 5;
   const targetAnswers =
     difficulty === 'easy' ? 3 : difficulty === 'medium' ? 4 : 5;
 
   let best = null;
 
-  for (let attempt = 0; attempt < 30; attempt += 1) {
-    const {seed, letters} = pickSeedLetters(levelNumber + attempt * 2);
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const {seed, letters} = pickSeedLetters(levelNumber + attempt, difficulty);
     const words = findWordsFromLetters(letters, 3, maxWordLen);
-
     if (words.length < minWords) {
       continue;
     }
 
-    // Prefer seed + other long words for the crossword
     const placeCandidates = [];
     if (words.includes(seed)) {
       placeCandidates.push(seed);
@@ -331,61 +302,80 @@ function generateLevel(levelNumber) {
       if (w.length >= 4 && !placeCandidates.includes(w)) {
         placeCandidates.push(w);
       }
-      if (placeCandidates.length >= targetAnswers + 2) {
-        break;
-      }
     }
-    // Fill with shorter words if needed
     for (const w of words) {
       if (!placeCandidates.includes(w)) {
         placeCandidates.push(w);
       }
-      if (placeCandidates.length >= targetAnswers + 4) {
-        break;
-      }
     }
 
-    // Keep boards compact like WOW (few crossword slots per level)
     const crossword = buildCrossword(
-      placeCandidates.slice(0, Math.max(targetAnswers, 3)),
+      placeCandidates.slice(0, targetAnswers + 3),
+      targetAnswers,
     );
+
     if (crossword.answers.length < 2) {
       continue;
     }
 
-    best = {
-      levelNumber,
-      letters: shuffle([...letters]),
-      words,
-      primaryWords: crossword.answers,
-      answers: crossword.answers,
-      placements: crossword.placements,
-      grid: crossword.grid,
-      difficulty,
-      coinReward: coinRewardForLevel(levelNumber),
-      generated: true,
-    };
-    break;
+    // Prefer boards where seed is an answer when possible
+    const score =
+      crossword.answers.length * 10 +
+      (crossword.answers.includes(seed) ? 5 : 0) +
+      crossword.answers.reduce((s, w) => s + w.length, 0);
+
+    if (!best || score > best._score) {
+      best = {
+        _score: score,
+        levelNumber,
+        letters: shuffle([...letters]),
+        words,
+        primaryWords: crossword.answers,
+        answers: crossword.answers,
+        placements: crossword.placements,
+        grid: crossword.grid,
+        difficulty,
+        coinReward: coinRewardForLevel(levelNumber, difficulty),
+        generated: true,
+      };
+    }
+
+    if (crossword.answers.length >= targetAnswers && crossword.answers.includes(seed)) {
+      break;
+    }
   }
 
   if (!best) {
-    const letters = ['P', 'L', 'A', 'Y'];
-    const words = findWordsFromLetters(letters, 3, 4);
-    const crossword = buildCrossword(['PLAY', 'PAY', 'LAY', 'LAP', 'PAL']);
+    const letters = ['S', 'T', 'O', 'R', 'E'];
+    const words = findWordsFromLetters(letters, 3, 5);
+    const crossword = buildCrossword(
+      ['STORE', 'REST', 'SORT', 'TORE', 'ROSE', 'SET'],
+      4,
+    );
     best = {
       levelNumber,
       letters: shuffle(letters),
-      words: words.length ? words : ['PLAY', 'PAY', 'LAY', 'LAP', 'PAL', 'PLY'],
-      primaryWords: crossword.answers,
-      answers: crossword.answers,
+      words: words.length ? words : ['STORE', 'REST', 'SORT', 'ROSE', 'TORE', 'SET'],
+      primaryWords: crossword.answers.length
+        ? crossword.answers
+        : ['STORE', 'REST'],
+      answers: crossword.answers.length ? crossword.answers : ['STORE', 'REST'],
       placements: crossword.placements,
-      grid: crossword.grid,
+      grid: crossword.grid.length
+        ? crossword.grid
+        : [
+            ['S', 'T', 'O', 'R', 'E'],
+            ['', '', '', 'E', ''],
+            ['', '', '', 'S', ''],
+            ['', '', '', 'T', ''],
+          ],
       difficulty,
-      coinReward: coinRewardForLevel(levelNumber),
+      coinReward: coinRewardForLevel(levelNumber, difficulty),
       generated: true,
     };
   }
 
+  delete best._score;
   return best;
 }
 
@@ -406,11 +396,37 @@ function randomAvatarColor() {
   return AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
 }
 
+/** Spin wheel prize table */
+const SPIN_PRIZES = [
+  {id: 'coins10', label: '10 Coins', type: 'coins', amount: 10, weight: 28, color: '#42A5F5'},
+  {id: 'coins25', label: '25 Coins', type: 'coins', amount: 25, weight: 22, color: '#66BB6A'},
+  {id: 'coins50', label: '50 Coins', type: 'coins', amount: 50, weight: 16, color: '#FFA726'},
+  {id: 'coins100', label: '100 Coins', type: 'coins', amount: 100, weight: 8, color: '#AB47BC'},
+  {id: 'coins200', label: '200 Coins', type: 'coins', amount: 200, weight: 3, color: '#EF5350'},
+  {id: 'hint', label: 'Free Hint', type: 'hint', amount: 1, weight: 12, color: '#FFD54F'},
+  {id: 'again', label: 'Try Again', type: 'none', amount: 0, weight: 11, color: '#90A4AE'},
+];
+
+function spinPrize() {
+  const total = SPIN_PRIZES.reduce((s, p) => s + p.weight, 0);
+  let roll = Math.random() * total;
+  for (const prize of SPIN_PRIZES) {
+    roll -= prize.weight;
+    if (roll <= 0) {
+      return prize;
+    }
+  }
+  return SPIN_PRIZES[0];
+}
+
 module.exports = {
   generateLevel,
   generateLevels,
   findWordsFromLetters,
   buildCrossword,
   randomAvatarColor,
+  difficultyForLevel,
+  SPIN_PRIZES,
+  spinPrize,
   WORD_BANK,
 };

@@ -122,6 +122,8 @@ function formatUser(user) {
     progress: user.progress,
     completedLevels: user.completedLevels,
     avatarColor: user.avatarColor,
+    freeHints: user.freeHints || 0,
+    lastSpinAt: user.lastSpinAt || null,
     lastPlayedAt: user.lastPlayedAt,
     createdAt: user.createdAt,
   };

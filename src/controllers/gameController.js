@@ -1,6 +1,27 @@
 const User = require('../models/User');
 const Level = require('../models/Level');
-const {generateLevel} = require('../services/wordGenerator');
+const {
+  generateLevel,
+  SPIN_PRIZES,
+  spinPrize,
+} = require('../services/wordGenerator');
+
+const SPIN_COST = 40;
+
+function formatUser(user) {
+  return {
+    id: user._id,
+    username: user.username,
+    coins: user.coins,
+    level: user.level,
+    score: user.score,
+    progress: user.progress,
+    completedLevels: user.completedLevels,
+    avatarColor: user.avatarColor,
+    freeHints: user.freeHints || 0,
+    lastSpinAt: user.lastSpinAt || null,
+  };
+}
 
 async function completeLevel(req, res) {
   try {
@@ -41,7 +62,6 @@ async function completeLevel(req, res) {
       user.level = Math.max(user.level, levelNumber + 1);
       user.progress = Math.min(1, (user.completedLevels.length % 5) / 5);
     } else {
-      // Replay still adds a smaller score bonus
       user.score += Math.floor(scoreEarned * 0.25);
       user.coins += Math.floor(coinsEarned * 0.25);
     }
@@ -56,16 +76,7 @@ async function completeLevel(req, res) {
         ? Math.floor(coinsEarned * 0.25)
         : coinsEarned,
       foundWords,
-      user: {
-        id: user._id,
-        username: user.username,
-        coins: user.coins,
-        level: user.level,
-        score: user.score,
-        progress: user.progress,
-        completedLevels: user.completedLevels,
-        avatarColor: user.avatarColor,
-      },
+      user: formatUser(user),
     });
   } catch (error) {
     return res.status(500).json({success: false, message: error.message});
@@ -89,9 +100,7 @@ async function validateWord(req, res) {
     }
 
     const answers =
-      level.answers?.length > 0
-        ? level.answers
-        : level.primaryWords || [];
+      level.answers?.length > 0 ? level.answers : level.primaryWords || [];
     const isAnswer = answers.includes(word);
     const valid = isAnswer || level.words.includes(word);
     return res.json({
@@ -100,13 +109,75 @@ async function validateWord(req, res) {
       isAnswer,
       isBonus: valid && !isAnswer,
       word,
-      points: isAnswer
-        ? word.length * 50
-        : valid
-          ? word.length * 25
-          : 0,
+      points: isAnswer ? word.length * 50 : valid ? word.length * 25 : 0,
     });
+  } catch (error) {
+    return res.status(500).json({success: false, message: error.message});
+  }
+}
 
+async function getSpinConfig(_req, res) {
+  return res.json({
+    success: true,
+    cost: SPIN_COST,
+    prizes: SPIN_PRIZES.map(p => ({
+      id: p.id,
+      label: p.label,
+      type: p.type,
+      amount: p.amount,
+      color: p.color,
+    })),
+  });
+}
+
+async function spinWheel(req, res) {
+  try {
+    const username = String(req.body.username || '').trim();
+    if (!username) {
+      return res.status(400).json({success: false, message: 'Username required'});
+    }
+
+    const user = await User.findOne({
+      username: new RegExp(`^${username}$`, 'i'),
+    });
+    if (!user) {
+      return res.status(404).json({success: false, message: 'User not found'});
+    }
+
+    if (user.coins < SPIN_COST) {
+      return res.status(400).json({
+        success: false,
+        message: `Need ${SPIN_COST} coins to spin`,
+      });
+    }
+
+    user.coins -= SPIN_COST;
+    const prize = spinPrize();
+
+    if (prize.type === 'coins') {
+      user.coins += prize.amount;
+    } else if (prize.type === 'hint') {
+      user.freeHints = (user.freeHints || 0) + prize.amount;
+    }
+
+    user.lastSpinAt = new Date();
+    await user.save();
+
+    const prizeIndex = SPIN_PRIZES.findIndex(p => p.id === prize.id);
+
+    return res.json({
+      success: true,
+      cost: SPIN_COST,
+      prize: {
+        id: prize.id,
+        label: prize.label,
+        type: prize.type,
+        amount: prize.amount,
+        color: prize.color,
+      },
+      prizeIndex,
+      user: formatUser(user),
+    });
   } catch (error) {
     return res.status(500).json({success: false, message: error.message});
   }
@@ -115,4 +186,6 @@ async function validateWord(req, res) {
 module.exports = {
   completeLevel,
   validateWord,
+  getSpinConfig,
+  spinWheel,
 };

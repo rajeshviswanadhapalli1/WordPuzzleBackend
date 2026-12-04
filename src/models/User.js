@@ -44,6 +44,15 @@ const userSchema = new mongoose.Schema(
       type: Date,
       default: Date.now,
     },
+    lastSpinAt: {
+      type: Date,
+      default: null,
+    },
+    freeHints: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
   },
   {timestamps: true},
 );
